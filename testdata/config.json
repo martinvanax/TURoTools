@@ -1,0 +1,94 @@
+{
+  "TV1":{ 
+    "header": "20.09.2025 - Kitl Český pohár, INOV-8 CUP – žebříček A MEN",
+    "cols": [
+      {  
+        "header": "H12-H16A",
+        "categories": {
+          "H12": "d",
+          "H14": "f",
+          "H16A":"g"          
+        }
+      },
+      {
+       "header": "H18A-H21A",
+        "categories": {
+          "H18A": "h",
+          "H20A": "j",
+          "H21A": "l"
+        }
+      },
+      {
+        "header": "H21C-H75",
+        "categories": {
+          "H21C": "'",
+          "H21E": "k",
+          "H35": "z",
+          "H45": "c",
+          "H55": "b",
+          "H65": "m",
+          "H75": "."          
+        }
+      }
+    ]
+  },
+   "TV2":{ 
+    "header": "20.09.2025 - Kitl Český pohár, INOV-8 CUP – žebříček A WOMEN+OPEN+T",
+    "cols": [
+      {  
+        "header": "D12-D16A",
+        "categories": {
+          "D12": "3",
+          "D14": "4",
+          "D16A":"5"          
+        }
+      },
+      {
+       "header": "D18A-D21C",
+        "categories": {
+          "D18A":"6",
+          "D20A": "7",
+          "D21A": "9",
+          "D21C": "-"
+        }
+      },
+      {
+        "header": "D21E-D65, OPEN+T",
+        "categories": {
+          "D21E": "8",
+          "D35": "q",
+          "D45": "e",
+          "D55": "t",
+          "D65": "u",
+          "OPEN": "`",
+          "T": "1"          
+        }
+      }
+    ]
+  },
+
+  "TV3":{ 
+    "header": "popis TV3",
+    "cols": [
+    {
+        "header": "popis3",
+        "categories": {
+         "H10": "a"
+        }
+      }
+    ]
+  },
+  
+  "TV4":{ 
+    "header": "popis TV4",
+    "cols": [
+    {
+        "header": "popis3",
+        "categories": {
+         "H10": "a"
+        }
+      }
+    ]
+  }      
+    
+}
