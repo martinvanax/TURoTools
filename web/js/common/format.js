@@ -49,3 +49,27 @@ export function formatLoss(loss) {
   return "+".concat(formatTime(loss));
 }
 
+// live elapsed time since an ISO start ("running clock" for a Checked runner).
+// extraSeconds lets callers add a fixed offset (e.g. previous stages' overall time).
+export function formatElapsedSince(startIso, nowMs = Date.now(), extraSeconds = 0) {
+  if (!startIso) return "";
+  const startMs = Date.parse(startIso);
+  if (Number.isNaN(startMs)) return "";
+  const sec = Math.max(0, Math.floor((nowMs - startMs) / 1000)) + extraSeconds;
+  return formatDuration(sec);
+}
+
+export function isChecked(status) {
+  const st = (status || "").toString().toLowerCase();
+  return st === "checked" || st === "check";
+}
+
+// "YYYY-MM-DD" -> "D.M.YY", no leading zeros on day/month, 2-digit year
+export function formatDateShort(dateStr) {
+  if (!dateStr) return "";
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+  if (!m) return "";
+  const [, y, mo, d] = m;
+  return `${parseInt(d, 10)}.${parseInt(mo, 10)}.${y.slice(-2)}`;
+}
+

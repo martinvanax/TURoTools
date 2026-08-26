@@ -4,11 +4,14 @@ import { renderStarter } from "./views/starter.js";
 import { renderOnCourse } from "./views/oncourse.js";
 import { renderFixChips } from "./views/fixchips.js";
 import { renderTvResults } from "./views/tvresults.js";
+import { renderOverallResults } from "./views/overallresults.js";
+import { renderCeremony } from "./views/ceremony.js";
 
 let runners = [];
 let lastCounter = -1;
 let config = null;
 let version = "";
+let eventInfo = null;
 
 // Load config.json
 async function fetchConfig() {
@@ -29,6 +32,17 @@ async function fetchVersion() {
     console.log("Loaded version", version);
   } catch (e) {
     console.warn("Error reading version.json", e);
+  }
+}
+
+// Load event.json (Event/Race info from the current startlist, used for default TV headers)
+async function fetchEvent() {
+  try {
+    const res = await fetch("../output/event.json?ts=" + Date.now());
+    if (!res.ok) return; // file may not exist yet (no startlist processed so far)
+    eventInfo = await res.json();
+  } catch (e) {
+    // event.json may not exist yet, ignore
   }
 }
 
@@ -55,6 +69,7 @@ async function fetchRunners() {
     // make sure config + version are loaded
     if (!config) await fetchConfig();
     if (!version) await fetchVersion();
+    await fetchEvent();
 
     render();
   } catch (e) {
@@ -68,6 +83,12 @@ function render() {
   cont.innerHTML = "";
   const mode = document.getElementById("viewMode").value;
 
+  // TV mode gets the whole viewport (no app header, #container sized via CSS flex)
+  const isTv = mode === "tvresults";
+  document.body.classList.toggle("tv-mode", isTv);
+  const appHeader = document.getElementById("appHeader");
+  if (appHeader) appHeader.style.display = isTv ? "none" : "";
+
   if (mode === "categories") {
     renderCategories(cont, runners);
   } else if (mode === "starter") {
@@ -77,10 +98,11 @@ function render() {
   } else if (mode === "fixchips") {
     renderFixChips(cont, runners);
   } else if (mode === "tvresults") {
-    const urlParams = new URLSearchParams(window.location.search);
-    const tvKey =
-      urlParams.get("tv") || Object.keys(config?.tvs || {})[0] || "default";
-    renderTvResults(cont, runners, config, version, tvKey);
+    renderTvResults(cont, runners, config, version, eventInfo);
+  } else if (mode === "overallresults") {
+    renderOverallResults(cont, runners);
+  } else if (mode === "ceremony") {
+    renderCeremony(cont, runners);
   }
 }
 

@@ -17,6 +17,7 @@ export function setupAutoScroll(colEl, options = {}) {
   let idx = 0;
   let timer = null;
   let stopped = false;
+  let running = false; // true whenever a "go to next stop" timer is pending
 
   // defensive: colEl must be provided (tv-col-body element)
   if (!colEl) {
@@ -114,7 +115,9 @@ export function setupAutoScroll(colEl, options = {}) {
   // schedule next stop with a delay
   function scheduleNext(delay) {
     if (timer) clearTimeout(timer);
+    running = true;
     timer = setTimeout(() => {
+      running = false;
       if (stopped || !stops.length) return;
       const cur = stops[idx];
       try {
@@ -140,6 +143,7 @@ export function setupAutoScroll(colEl, options = {}) {
   // stop loop
   function stop() {
     stopped = true;
+    running = false;
     if (timer) {
       clearTimeout(timer);
       timer = null;
@@ -156,6 +160,13 @@ export function setupAutoScroll(colEl, options = {}) {
       if (d < bestDiff) { best = i; bestDiff = d; }
     }
     idx = best;
+    // computeStops() can transiently return [] (e.g. zero clientHeight while
+    // layout is still settling after a resize); if that happened when the loop
+    // last tried to advance, it stops scheduling itself and never comes back
+    // on its own. Once we have real stops again and nothing is pending, restart it.
+    if (!running && !stopped && stops.length) {
+      scheduleNext(initialDelay);
+    }
   }
 
   // jump to category (catId) immediately
@@ -164,7 +175,10 @@ export function setupAutoScroll(colEl, options = {}) {
     const found = stops.findIndex(s => s.cat === catId);
     if (found >= 0) {
       const target = stops[found];
-      stop();
+      // cancel the pending step (without setting the permanent `stopped` flag -
+      // this is a redirect, not a stop, so the loop must resume afterwards)
+      if (timer) { clearTimeout(timer); timer = null; }
+      running = false;
       try {
         colEl.scrollTo({ top: target.top, behavior: "auto" });
       } catch {

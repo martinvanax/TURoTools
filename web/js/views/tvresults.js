@@ -1,13 +1,16 @@
 // js/views/tvresults.js
-import { formatStart, formatDuration, formatLoss } from "../common/format.js";
+import { formatStart, formatDuration, formatLoss, formatElapsedSince, isChecked, formatDateShort } from "../common/format.js";
 import { setupAutoScroll } from "../common/autoscroll.js";
+import { subscribeTick } from "../common/liveclock.js";
+import { computeOverallRunners } from "./overallresults.js";
 
 let controllers = [];
 let prevKeyHandler = null;
+let stopTick = null;
 
 let lastTvCounter = -1;
 
-async function checkTvStatus(container, runners, config, version) {
+async function checkTvStatus(container, runners, config, version, eventInfo) {
   try {
     const res = await fetch("../output/tv_status.json?ts=" + Date.now());
     if (!res.ok) return;
@@ -18,13 +21,35 @@ async function checkTvStatus(container, runners, config, version) {
       // reload config.json
       const cfgRes = await fetch("../output/config.json?ts=" + Date.now());
       const newConfig = await cfgRes.json();
-      renderTvResults(container, runners, newConfig, version);
+      let newEventInfo = eventInfo;
+      try {
+        const evRes = await fetch("../output/event.json?ts=" + Date.now());
+        if (evRes.ok) newEventInfo = await evRes.json();
+      } catch (e) {
+        // event.json may not exist yet, keep the previous value
+      }
+      renderTvResults(container, runners, newConfig, version, newEventInfo);
     }
   } catch (e) {
     // no tv_status.json, ignore
   }
 }
 
+// default TV header from the startlist's Event/Race info when config.json leaves it blank
+function composeDefaultHeader(eventInfo) {
+  if (!eventInfo) return "";
+  const parts = [eventInfo.name, eventInfo.raceName, formatDateShort(eventInfo.date)].filter(Boolean);
+  return parts.join(" - ");
+}
+
+// briefly highlight a category jumped to via keyboard shortcut, so it's easy to spot on screen
+function flashCategory(el) {
+  if (!el) return;
+  el.classList.remove("tv-cat-flash");
+  void el.offsetWidth; // force reflow so re-pressing the same key restarts the animation
+  el.classList.add("tv-cat-flash");
+  setTimeout(() => el.classList.remove("tv-cat-flash"), 2000);
+}
 
 function slugify(s) {
   if (!s) return "";
@@ -75,9 +100,13 @@ function clearAllControllers() {
     document.removeEventListener("keydown", prevKeyHandler);
     prevKeyHandler = null;
   }
+  if (stopTick) {
+    stopTick();
+    stopTick = null;
+  }
 }
 
-export function renderTvResults(container, runners, config, version) {
+export function renderTvResults(container, runners, config, version, eventInfo) {
   // sanity
   if (!config || Object.keys(config).length === 0) {
     container.innerHTML = "<p>No TV config loaded.</p>";
@@ -95,13 +124,13 @@ export function renderTvResults(container, runners, config, version) {
     return;
   }
 
-  // hide global view selector
-  const viewMode = document.getElementById("viewMode");
-  if (viewMode) viewMode.style.display = "none";
+  const showOverall = String(tv.overall || "no").toLowerCase() === "yes";
+  const effectiveRunners = showOverall ? computeOverallRunners(runners) : (runners || []);
 
   // cleanup previous controllers and key handler
   clearAllControllers();
   container.innerHTML = "";
+  const liveCells = []; // {el, start} - rows showing a running "time since start" clock
 
   // build version text safely
   let versionText = "TURoTools by maaca";
@@ -123,7 +152,8 @@ export function renderTvResults(container, runners, config, version) {
   header.className = "tv-header";
   const left = document.createElement("div");
   left.className = "tv-header-left";
-  left.textContent = tv.header || tvKey || "";
+  const headerText = (tv.header && tv.header.trim() !== "") ? tv.header : composeDefaultHeader(eventInfo);
+  left.textContent = headerText || tvKey || "";
   const right = document.createElement("div");
   right.className = "tv-header-right tv-version";
   right.textContent = versionText;
@@ -175,7 +205,7 @@ export function renderTvResults(container, runners, config, version) {
       const tbody = document.createElement("tbody");
 
       // filter runners (case-insensitive trimmed)
-      const filtered = (runners || []).filter(r => {
+      const filtered = effectiveRunners.filter(r => {
         if (!r || !r.category) return false;
         return String(r.category).trim().toLowerCase() === String(cat.name).trim().toLowerCase();
       });
@@ -197,7 +227,9 @@ export function renderTvResults(container, runners, config, version) {
         const r = filtered[i];
         const tr = document.createElement("tr");
         const st = (r.status || "").toString();
-        if (st === "OK" || st === "Ok") tr.classList.add("status-ok");
+        const checkedLive = isChecked(st) && r.time == null;
+        if (checkedLive) tr.classList.add("status-checked");
+        else if (st === "OK" || st === "Ok") tr.classList.add("status-ok");
         else if (["MP", "MissingPunch", "DISK", "Disqualified"].includes(st)) tr.classList.add("status-bad");
         else tr.classList.add("status-other");
         tr.classList.add(i % 2 === 0 ? "even" : "odd");
@@ -209,7 +241,12 @@ export function renderTvResults(container, runners, config, version) {
         tdTime.className = "time";
 
         const badStatuses = ["MP", "MissingPunch", "DISK", "Disqualified", "NotCompeting", "DNF"];
-        if (badStatuses.includes(st)) {
+        if (checkedLive) {
+          // overall mode: keep adding the previous stages' total while this stage is still running
+          const extra = showOverall && r.overall && r.overall.time != null ? r.overall.time : 0;
+          tdTime.textContent = formatElapsedSince(r.start, Date.now(), extra);
+          liveCells.push({ el: tdTime, start: r.start, extra });
+        } else if (badStatuses.includes(st)) {
           tdTime.textContent = st;   // zobrazíme status
         } else {
           tdTime.textContent = r.time != null ? formatDuration(r.time) : "";
@@ -249,6 +286,15 @@ export function renderTvResults(container, runners, config, version) {
     }
   } // end cols loop
 
+  if (liveCells.length) {
+    stopTick = subscribeTick(() => {
+      const now = Date.now();
+      for (const { el, start, extra } of liveCells) {
+        el.textContent = formatElapsedSince(start, now, extra);
+      }
+    });
+  }
+
   // keyboard handler
   if (prevKeyHandler) document.removeEventListener("keydown", prevKeyHandler);
     prevKeyHandler = (e) => {
@@ -271,9 +317,10 @@ export function renderTvResults(container, runners, config, version) {
         const offset = el.offsetTop - colHeaderH - catHeaderH;
         el.parentElement.scrollTo({ top: offset, behavior: "smooth" });
       }
+      flashCategory(el);
     }
   };
   document.addEventListener("keydown", prevKeyHandler);
   // periodically check tv_status.json
-  setInterval(() => checkTvStatus(container, runners, config, version), 5000);
+  setInterval(() => checkTvStatus(container, runners, config, version, eventInfo), 5000);
 }

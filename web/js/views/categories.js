@@ -1,7 +1,12 @@
 // js/views/categories.js
-import { formatTimeShort, formatTimeFull, formatDuration, formatLoss } from "../common/format.js";
+import { formatTimeShort, formatTimeFull, formatDuration, formatLoss, formatElapsedSince, isChecked } from "../common/format.js";
+import { subscribeTick } from "../common/liveclock.js";
+
+let stopTick = null;
 
 export function renderCategories(container, runners) {
+  if (stopTick) { stopTick(); stopTick = null; }
+  const liveCells = []; // {el, start} - rows showing a running "time since start" clock
   container.innerHTML = "";
 
   // group by category
@@ -82,11 +87,13 @@ export function renderCategories(container, runners) {
       const validPlace = hasValidPlacement(r);
       const badStatus = ["MP", "DISK"].includes((r.status || "").toString());
       const okStatus = ["OK", "Ok"].includes((r.status || "").toString());
-      
+      const checkedLive = isChecked(r.status) && r.time == null;
 
       const parityClass = idx % 2 === 0 ? "even" : "odd";
 
-      if (validPlace && okStatus) {
+      if (checkedLive) {
+        tr.classList.add("status-checked", parityClass);
+      } else if (validPlace && okStatus) {
         tr.classList.add("status-ok", parityClass);
       } else if (badStatus) {
         tr.classList.add("status-bad", parityClass);
@@ -98,7 +105,7 @@ export function renderCategories(container, runners) {
 
       const start = formatTimeShort(r.start);
       const finish = formatTimeFull(r.finish);
-      const time = formatDuration(r.time);
+      const time = checkedLive ? formatElapsedSince(r.start) : formatDuration(r.time);
       const loss = formatLoss(r.loss);
 
       tr.innerHTML = `
@@ -110,14 +117,27 @@ export function renderCategories(container, runners) {
         <td>${r.club || ""}</td>
         <td>${start}</td>
         <td>${finish}</td>
-        <td>${time}</td>
+        <td class="time">${time}</td>
         <td>${loss}</td>
         <td>${r.status || ""}</td>
       `;
       tbody.appendChild(tr);
+
+      if (checkedLive) {
+        liveCells.push({ el: tr.querySelector("td.time"), start: r.start });
+      }
     });
 
     card.appendChild(table);
     container.appendChild(card);
+  }
+
+  if (liveCells.length) {
+    stopTick = subscribeTick(() => {
+      const now = Date.now();
+      for (const { el, start } of liveCells) {
+        el.textContent = formatElapsedSince(start, now);
+      }
+    });
   }
 }

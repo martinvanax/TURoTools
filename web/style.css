@@ -17,6 +17,19 @@ header {
   z-index: 100;
 }
 
+/* TV mode: #container fills the viewport as a flex column, so .tv-header's
+   real (possibly wrapped) height and #appHeader being hidden are both taken
+   into account by the browser instead of a hardcoded height in px. */
+body.tv-mode {
+  overflow: hidden;
+}
+body.tv-mode #container {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
 .btn {
   background: #121520;
   border: 1px solid #22293a;
@@ -96,6 +109,7 @@ table.cat-table tbody tr:hover {
   position:sticky;
   top:0;
   z-index:1000;
+  flex-shrink:0;             /* keep its real (possibly wrapped) height, never squeezed by .tv-cols */
 }
 .tv-header-left {
   font-size:26px;
@@ -119,7 +133,8 @@ table.cat-table tbody tr:hover {
   display:flex;
   gap:12px;
   padding:10px;
-  height: calc(100vh - 64px);
+  flex:1 1 auto;    /* fills whatever space is left below the real (measured) .tv-header height */
+  min-height:0;     /* let a flex item shrink instead of overflowing its column */
   box-sizing:border-box;
 }
 .tv-col {
@@ -144,11 +159,23 @@ table.cat-table tbody tr:hover {
 .tv-col-body {
   padding: 0 8px 8px 8px;
   overflow:hidden; /* autoscroll handled by JS */
-  height:100%;
+  flex:1 1 auto;    /* fill the remaining space in .tv-col AFTER .tv-col-header, not its full height */
+  height:auto;
+  min-height:0;
   box-sizing:border-box;
 }
 
 .tv-cat { margin-bottom:10px; }
+
+/* brief highlight around a category jumped to via a keyboard shortcut, so it's easy to spot */
+.tv-cat-flash {
+  border-radius:8px;
+  animation: tv-cat-flash 2s ease-out;
+}
+@keyframes tv-cat-flash {
+  0%   { box-shadow: 0 0 0 4px rgba(255,196,0,0.95); background-color: rgba(255,196,0,0.16); }
+  100% { box-shadow: 0 0 0 4px rgba(255,196,0,0); background-color: rgba(255,196,0,0); }
+}
 .tv-cat-header {
   font-size:15px;
   font-weight:700;
@@ -325,5 +352,63 @@ tr.status-checked.odd  { background:#243640; }
 
 .fixchips-table tr:nth-child(even) {
   background: #181c22;
+}
+
+/* Ceremony view */
+.ceremony-card {
+  border: 2px solid #22293a;
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  transition: border-color 0.4s ease, background-color 0.4s ease;
+}
+
+.ceremony-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.ceremony-title-row h2 {
+  margin: 0;
+}
+
+.ceremony-badge {
+  font-size: 13px;
+  font-weight: 700;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: #262d3d;
+  color: #9aa4b8;
+}
+
+.ceremony-diploma-label {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: #dfe6ef;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ceremony-diploma-label input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+}
+
+/* highlighted once nobody left can still catch the top 3 */
+.ceremony-card.ceremony-ready {
+  border-color: #3ecf5f;
+  background: rgba(62, 207, 95, 0.08);
+}
+
+.ceremony-card.ceremony-ready .ceremony-badge {
+  background: #1f6b34;
+  color: #d7ffe0;
 }
 

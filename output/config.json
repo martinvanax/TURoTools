@@ -1,6 +1,7 @@
 {
-  "TV1":{ 
+  "TV1":{
     "header": "20.09.2025 - Kitl Český pohár, INOV-8 CUP – žebříček A MEN",
+    "overall": "no",
     "cols": [
       {  
         "header": "H12-H16A",
@@ -32,8 +33,9 @@
       }
     ]
   },
-   "TV2":{ 
+   "TV2":{
     "header": "20.09.2025 - Kitl Český pohár, INOV-8 CUP – žebříček A WOMEN+OPEN+T",
+    "overall": "no",
     "cols": [
       {  
         "header": "D12-D16A",
@@ -67,8 +69,9 @@
     ]
   },
 
-  "TV3":{ 
+  "TV3":{
     "header": "Description TV3",
+    "overall": "no",
     "cols": [
     {
         "header": "col label",
@@ -79,8 +82,9 @@
     ]
   },
   
-  "TV4":{ 
+  "TV4":{
     "header": "Description TV4",
+    "overall": "no",
     "cols": [
     {
         "header": "col label",

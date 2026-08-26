@@ -127,11 +127,11 @@ def main():
 
 if __name__ == "__main__":
     # Simulated arguments for testing
-    # import sys
-    # sys.argv = [
-    #     "roc_collector.py",
-    #     "-d", "../input/",
-    #     "-u", "https://api.oresults.eu/roc?unitId=2306",
-    #     "-p", "20"
-    # ]
+    import sys
+    sys.argv = [
+        "roc_collector.py",
+        "-d", "w:\poradani\input\\",
+        "-u", "https://api.oresults.eu/roc?unitId=2896",
+        "-p", "20"
+    ]
     main()

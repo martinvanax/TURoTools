@@ -63,6 +63,29 @@ def find_desc_text(elem: ET.Element, path: str) -> str:
         cur = found
     return (cur.text or "").strip()
 
+def find_desc_elem(elem: ET.Element, path: str) -> Optional[ET.Element]:
+    """
+    Same lookup as find_desc_text but returns the element itself (or None),
+    so callers can read its attributes (e.g. raceNumber) or children.
+    """
+    cur = elem
+    for part in path.split('/'):
+        found = None
+        for c in cur:
+            if local_name(c.tag) == part:
+                found = c
+                break
+        if found is None:
+            return None
+        cur = found
+    return cur
+
+def parse_int(text: str) -> Optional[int]:
+    try:
+        return int(text) if text else None
+    except Exception:
+        return None
+
 # ---------- Status normalization ----------
 STATUS_MAP = {
     "MissingPunch": "MP",
@@ -116,6 +139,7 @@ def parse_startlist(xml_text: str) -> Dict[str, Dict[str,Any]]:
                 "name": name or None,
                 "club": find_desc_text(node, "ClubNameStartLists") or None,
                 "start": find_desc_text(node, "StartTime") or None,
+                "raceNumber": parse_int(find_desc_text(node, "RaceNumber")),
             }
     if runners:
         return runners
@@ -138,9 +162,11 @@ def parse_startlist(xml_text: str) -> Dict[str, Dict[str,Any]]:
                 if not name or name.lower().startswith(("vacant","vakant")):
                     continue
                 entry_id = find_desc_text(ps, "EntryId") or ""
+                start_elem = find_desc_elem(ps, "Start")
                 si = find_desc_text(ps, "Start/ControlCard") or find_desc_text(ps, "ControlCard") or ""
                 bib = find_desc_text(ps, "Start/BibNumber") or ""
                 start = find_desc_text(ps, "Start/StartTime") or ""
+                race_number = parse_int(start_elem.get("raceNumber")) if start_elem is not None else None
                 key = entry_id or (f"SI:{si}" if si else None)
                 if not key:
                     continue
@@ -153,6 +179,7 @@ def parse_startlist(xml_text: str) -> Dict[str, Dict[str,Any]]:
                     "name": name or None,
                     "club": find_desc_text(ps, "Organisation/ShortName") or None,
                     "start": start or None,
+                    "raceNumber": race_number,
                 }
             # IOF older variant: Start element directly (in some IOF2 files Start under ClassStart)
             elif local_name(child.tag) == "Start":
@@ -179,6 +206,7 @@ def parse_startlist(xml_text: str) -> Dict[str, Dict[str,Any]]:
                     "name": name or None,
                     "club": find_desc_text(st, "Organisation/ShortName") or None,
                     "start": start or None,
+                    "raceNumber": parse_int(st.get("raceNumber")),
                 }
     if runners:
         return runners
@@ -196,6 +224,8 @@ def parse_startlist(xml_text: str) -> Dict[str, Dict[str,Any]]:
         si = find_desc_text(ps, "ControlCard") or find_desc_text(ps, "Start/ControlCard") or ""
         bib = find_desc_text(ps, "BibNumber") or find_desc_text(ps, "Start/BibNumber") or ""
         start = find_desc_text(ps, "Start/StartTime") or ""
+        start_elem = find_desc_elem(ps, "Start")
+        race_number = parse_int(start_elem.get("raceNumber")) if start_elem is not None else None
         # try to find category via ancestor Class element
         cat = ""
         parent = ps
@@ -220,9 +250,44 @@ def parse_startlist(xml_text: str) -> Dict[str, Dict[str,Any]]:
             "name": name or None,
             "club": find_desc_text(ps, "Organisation/ShortName") or None,
             "start": start or None,
+            "raceNumber": race_number,
         }
 
     return runners
+
+def parse_event_info(xml_text: str) -> Optional[Dict[str, Any]]:
+    """
+    Extract header info from a StartList's <Event> element:
+    Event/Name, Event/Race/Name, and the stage's start Date
+    (Event/Race/StartTime/Date, falling back to Event/StartTime/Date
+    for older single-race exports without a <Race> wrapper).
+    Used to build a default TV header when config.json leaves it blank.
+    """
+    try:
+        root = ET.fromstring(xml_text)
+    except Exception as e:
+        log_error("parse_event_info: XML parse error:", e)
+        return None
+
+    event_elem = None
+    for node in root.iter():
+        if local_name(node.tag) == "Event":
+            event_elem = node
+            break
+    if event_elem is None:
+        return None
+
+    name = find_desc_text(event_elem, "Name") or None
+    race_elem = find_desc_elem(event_elem, "Race")
+    race_name = (find_desc_text(race_elem, "Name") or None) if race_elem is not None else None
+    date = (find_desc_text(race_elem, "StartTime/Date") or None) if race_elem is not None else None
+    if not date:
+        date = find_desc_text(event_elem, "StartTime/Date") or None
+
+    if not name and not race_name and not date:
+        return None
+
+    return {"name": name, "raceName": race_name, "date": date}
 
 def parse_results(xml_text: str) -> Dict[str, Dict[str,Any]]:
     """
@@ -240,22 +305,43 @@ def parse_results(xml_text: str) -> Dict[str, Dict[str,Any]]:
         if local_name(pr.tag) != "PersonResult":
             continue
         entry_id = find_desc_text(pr, "EntryId") or ""
-        si = find_desc_text(pr, "Result/ControlCard") or find_desc_text(pr, "ControlCard") or ""
-        start = find_desc_text(pr, "Result/StartTime") or ""
-        finish = find_desc_text(pr, "Result/FinishTime") or ""
-        time_text = find_desc_text(pr, "Result/Time") or ""
-        pos_text = find_desc_text(pr, "Result/Position") or ""
-        status_raw = find_desc_text(pr, "Result/Status") or ""
+
+        # A PersonResult can carry one <Result> per stage (multi-day export);
+        # the current stage is the one with the highest raceNumber.
+        result_elems = [c for c in pr if local_name(c.tag) == "Result"]
+        result_elem = None
+        if result_elems:
+            result_elem = max(result_elems, key=lambda e: parse_int(e.get("raceNumber")) if parse_int(e.get("raceNumber")) is not None else -1)
+
+        si = (find_desc_text(result_elem, "ControlCard") if result_elem is not None else "") or find_desc_text(pr, "ControlCard") or ""
+        start = find_desc_text(result_elem, "StartTime") if result_elem is not None else ""
+        finish = find_desc_text(result_elem, "FinishTime") if result_elem is not None else ""
+        time_text = find_desc_text(result_elem, "Time") if result_elem is not None else ""
+        pos_text = find_desc_text(result_elem, "Position") if result_elem is not None else ""
+        status_raw = find_desc_text(result_elem, "Status") if result_elem is not None else ""
         status = normalize_status(status_raw)
 
-        try:
-            time_sec = int(time_text) if time_text else None
-        except Exception:
-            time_sec = None
-        try:
-            pos = int(pos_text) if pos_text else None
-        except Exception:
-            pos = None
+        time_sec = parse_int(time_text)
+        pos = parse_int(pos_text)
+
+        race_number = None
+        overall = None
+        if result_elem is not None:
+            race_number = parse_int(result_elem.get("raceNumber"))
+            overall_elem = None
+            for c in result_elem:
+                if local_name(c.tag) == "OverallResult":
+                    overall_elem = c
+                    break
+            if overall_elem is not None:
+                overall_status_raw = find_desc_text(overall_elem, "Status") or ""
+                overall = {
+                    "time": parse_int(find_desc_text(overall_elem, "Time")),
+                    "timeBehind": parse_int(find_desc_text(overall_elem, "TimeBehind")),
+                    "position": parse_int(find_desc_text(overall_elem, "Position")),
+                    "status": normalize_status(overall_status_raw) if overall_status_raw else None,
+                }
+
         key = entry_id or (f"SI:{si}" if si else None)
         if not key:
             continue
@@ -267,6 +353,8 @@ def parse_results(xml_text: str) -> Dict[str, Dict[str,Any]]:
             "time": time_sec,
             "position": pos,
             "status": status,
+            "raceNumber": race_number,
+            "overall": overall,
         }
     return results
 
@@ -322,6 +410,46 @@ def parse_punches_from_obj(obj: Any) -> List[Dict[str,Any]]:
         out.append({"si": si, "code": code, "ts": ts})
     return out
 
+def _inclusive_as_overall(res: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """
+    Treat a whole results_map entry as "everything accumulated so far" (used when
+    the entry predates the runner's current stage). If it carries its own
+    OverallResult, that's already the full cumulative total; otherwise the
+    entry's own stage time is, by itself, the total known so far.
+    """
+    overall = res.get("overall")
+    if overall is not None:
+        return overall
+    if res.get("time") is not None:
+        return {
+            "time": res.get("time"),
+            "timeBehind": None,
+            "position": res.get("position"),
+            "status": res.get("status"),
+        }
+    return None
+
+def _exclusive_overall(res: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """
+    Cumulative total from stages strictly BEFORE the stage res.time represents.
+    IOF's OverallResult is inclusive of its own stage, so when res.time is about
+    to become the runner's current-stage time, subtract it back out — this keeps
+    the invariant "overall = time strictly before current stage" so the frontend
+    can safely compute a grand total as time + overall without double-counting.
+    """
+    overall = res.get("overall")
+    if overall is None:
+        return None
+    time = res.get("time")
+    if overall.get("time") is not None and time is not None:
+        return {
+            "time": overall.get("time") - time,
+            "timeBehind": overall.get("timeBehind"),
+            "position": overall.get("position"),
+            "status": overall.get("status"),
+        }
+    return overall
+
 # ---------- Merge / build runners ----------
 def build_runners(startlist_map: Dict[str,Dict[str,Any]],
                   results_map: Dict[str,Dict[str,Any]],
@@ -354,6 +482,8 @@ def build_runners(startlist_map: Dict[str,Dict[str,Any]],
             "loss": None,
             "position": None,
             "status": None,
+            "raceNumber": s.get("raceNumber"),
+            "overall": None,
         }
         runners[key] = r
 
@@ -375,11 +505,28 @@ def build_runners(startlist_map: Dict[str,Dict[str,Any]],
         if matched_key:
             # update fields (only those present in results)
             rr = runners[matched_key]
-            if res.get("start"): rr["start"] = res.get("start")
-            if res.get("finish"): rr["finish"] = res.get("finish")
-            if res.get("time") is not None: rr["time"] = res.get("time")
-            if res.get("position") is not None: rr["position"] = res.get("position")
-            if res.get("status"): rr["status"] = res.get("status")
+            active_rn = rr.get("raceNumber")
+            res_rn = res.get("raceNumber")
+            is_stale = res_rn is not None and active_rn is not None and res_rn < active_rn
+
+            if is_stale:
+                # results predate the runner's current stage (e.g. a new startlist for
+                # stage N already arrived while results only go up to stage N-1): don't
+                # let last stage's finish/time overwrite the current (in-progress) stage,
+                # just remember it as the cumulative total from before the current stage.
+                prev = _inclusive_as_overall(res)
+                if prev is not None:
+                    rr["overall"] = prev
+            else:
+                if res.get("start"): rr["start"] = res.get("start")
+                if res.get("finish"): rr["finish"] = res.get("finish")
+                if res.get("time") is not None: rr["time"] = res.get("time")
+                if res.get("position") is not None: rr["position"] = res.get("position")
+                if res.get("status"): rr["status"] = res.get("status")
+                if res_rn is not None: rr["raceNumber"] = res_rn
+                prev = _exclusive_overall(res)
+                if prev is not None:
+                    rr["overall"] = prev
         else:
             # create a new runner (not on startlist)
             runners[rkey] = {
@@ -399,6 +546,8 @@ def build_runners(startlist_map: Dict[str,Dict[str,Any]],
                 "loss": None,
                 "position": res.get("position"),
                 "status": res.get("status"),
+                "raceNumber": res.get("raceNumber"),
+                "overall": _exclusive_overall(res),
             }
 
     # 3) apply punches: for each SI, find runner (by si) and apply punches chronological
@@ -469,6 +618,8 @@ def build_runners(startlist_map: Dict[str,Dict[str,Any]],
                 "loss": None,
                 "position": None,
                 "status": "UnknownSI",
+                "raceNumber": None,
+                "overall": None,
             }
             # apply punch details
             for p in punch_list_sorted:
@@ -526,6 +677,8 @@ def process_loop(indir: str, outdir: str, period: int):
     results_map: Dict[str,Dict[str,Any]] = {}
     punches_map: Dict[str, List[Dict[str,Any]]] = {}
     ochecklist_map: Dict[str,Dict[str,Any]] = {}
+    race_number: Optional[int] = None  # remembered for the whole run, once read from a startlist
+    event_info: Optional[Dict[str, Any]] = None  # remembered Event/Race header info from a startlist
 
     log_info("Processor started", f"input={indir}", f"output={outdir}", f"period={period}s")
 
@@ -600,8 +753,18 @@ def process_loop(indir: str, outdir: str, period: int):
                     if parsed:
                         startlist_map.update(parsed)
                         log_info("Processed startlist file:", xf, "entries:", len(parsed))
+                        found_rn = next((e.get("raceNumber") for e in parsed.values() if e.get("raceNumber") is not None), None)
+                        if found_rn is not None and found_rn != race_number:
+                            race_number = found_rn
+                            log_info("Remembered RaceNumber for this run:", race_number)
                     else:
                         log_warn("Startlist parsed but yielded no entries:", xf)
+
+                    found_event = parse_event_info(txt)
+                    if found_event is not None and found_event != event_info:
+                        event_info = found_event
+                        atomic_write(os.path.join(outdir, "event.json"), json.dumps(event_info, ensure_ascii=False, indent=2))
+                        log_info("Remembered event info for this run:", event_info)
                     try:
                         os.remove(xpath)
                         log_info("Deleted startlist file:", xf)
@@ -627,8 +790,10 @@ def process_loop(indir: str, outdir: str, period: int):
             # --- merge and write outputs if changed ---
             runners = build_runners(startlist_map, results_map, punches_map)
 
-            # apply ochecklist info
+            # apply ochecklist info + fall back to the run's remembered RaceNumber
             for r in runners:
+                if r.get("raceNumber") is None:
+                    r["raceNumber"] = race_number
                 reg = r.get("reg")
                 if not reg:
                     continue
@@ -648,7 +813,7 @@ def process_loop(indir: str, outdir: str, period: int):
                 atomic_write(os.path.join(outdir, "runners.json"), js)
                 last_hash = h
                 counter += 1
-                status_obj = {"counter": counter, "last_update": iso_now()}
+                status_obj = {"counter": counter, "last_update": iso_now(), "raceNumber": race_number}
                 atomic_write(os.path.join(outdir, "status.json"), json.dumps(status_obj, ensure_ascii=False, indent=2))
                 log_info("Updated runners.json", f"counter={counter}", f"runners={len(runners)}", f"time={iso_now()}")
 
@@ -661,13 +826,13 @@ def process_loop(indir: str, outdir: str, period: int):
 # ---------- CLI ----------
 if __name__ == "__main__":
     # Simulated arguments for testing
-    # import sys
-    # sys.argv = [
-    #     "processor.py",
-    #     "--period", "10",
-    #     "../input/",
-    #     "../output/"
-    # ]
+    import sys
+    sys.argv = [
+        "processor.py",
+        "--period", "10",
+        "w:/poradani/input/",
+        "w:/poradani/output/"
+    ]
 
     ap = argparse.ArgumentParser(description="Monitor input dir and build runners.json/status.json")
     ap.add_argument("input_dir", help="Input directory to watch (startlist/results/punches)")
